@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<!-- Why: Roee wanted a home-screen icon that opens only the Israel 5-minute rain radar (IMS) on a map,
+     full screen on his Android phone (2026-12-07).
+     Data: the IMS (ims.gov.il) radar PNGs themselves. Their frame list (ims.gov.il/he/radar_satellite) and
+     weather2day's list both lack CORS headers, so a page on another origin cannot read them. The IMS file
+     names follow a fixed pattern, IMSRadar4GIS_<YYYYMMDDHHMM Israel time>_0.png every 5 minutes, and <img>
+     loads need no CORS, so this page builds the last 2 hours of names itself and keeps the ones that load.
+     Bounds are the ones the IMS map uses for this product (radar-satellite.events.js, RADAR_IMAGE_BOUNDS.IMSRadar).
+     Look (2026-12-07, Roee: "why does your radar look different than mine", comparing with the weather2day
+     5-minute radar he uses): OpenFreeMap "bright" vector base map with Hebrew names, Israel framed from Lebanon
+     to Eilat, frames at 0.8 opacity, and the IMS smooth color ramp recolored into a stepped mm/h scale with a
+     legend. The IMS PNGs send no CORS header, so canvas pixel reads are blocked; the recolor is an SVG filter
+     (see buildRecolorFilter), which works on cross-origin images because the page never reads the pixels.
+     Buttons (2026-12-07, Roee asked why it lacks the buttons weather2day's radar has): a stacked top-left column
+     like weather2day's, from maintained plugins: place search (leaflet-control-geocoder, Nominatim, Hebrew first),
+     my location (leaflet.locatecontrol, no following) and home (Leaflet.EasyButton with the Material Symbols
+     "home" icon) back to the start view. No +/- buttons, as weather2day has none; pinch zoom stays. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Rain radar</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+  integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+  integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet.locatecontrol@0.91.0/dist/L.Control.Locate.min.css">
+<script src="https://unpkg.com/leaflet.locatecontrol@0.91.0/dist/L.Control.Locate.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet-control-geocoder@42.0.0/dist/Control.Geocoder.css">
+<script src="https://unpkg.com/leaflet-control-geocoder@42.0.0/dist/Control.Geocoder.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet-easybutton@2.4.0/src/easy-button.css">
+<script src="https://unpkg.com/leaflet-easybutton@2.4.0/src/easy-button.js"></script>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0&icon_names=home">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sans-serif}
+#map{position:absolute;inset:0;background:#c9dcef}
+.radar-frame{filter:url(#recolor)}
+#legend{position:absolute;left:8px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:1000;
+  padding:6px 7px 5px;border-radius:6px;background:rgba(18,18,18,.82);font-size:11px;line-height:1;color:#ddd}
+#legend div{display:flex;align-items:center;justify-content:space-between;gap:6px;height:13px}
+#legend i{display:block;width:22px;height:10px}
+#legend .unit{justify-content:center;height:auto;padding-top:3px;color:#999}
+#bar{position:absolute;left:0;right:0;bottom:0;z-index:1000;display:flex;align-items:center;gap:12px;
+  padding:10px 14px calc(10px + env(safe-area-inset-bottom));background:rgba(18,18,18,.92)}
+#play{flex:none;width:44px;height:44px;border:0;border-radius:50%;background:#2a2a2a;color:#fff;font-size:18px}
+#time{flex:none;min-width:92px;font-variant-numeric:tabular-nums}
+#time small{display:block;color:#999;font-size:12px}
+#seek{flex:1;accent-color:#4da3ff}
+.leaflet-control-attribution{background:rgba(18,18,18,.7)!important;color:#aaa!important}
+.leaflet-control-attribution a{color:#8cc4ff!important}
+.leaflet-bottom{bottom:calc(64px + env(safe-area-inset-bottom))}
+.leaflet-bottom.leaflet-left{display:none}
+/* Top-left button column: 44px dark buttons, like weather2day's left column. */
+.leaflet-top.leaflet-left{top:env(safe-area-inset-top)}
+.leaflet-top.leaflet-left .leaflet-control{margin:10px 0 0 10px;border:0;border-radius:8px;
+  box-shadow:0 1px 4px rgba(0,0,0,.5);background:rgba(18,18,18,.88)}
+.leaflet-touch .leaflet-bar a,.leaflet-touch .leaflet-bar button,.leaflet-bar a,.leaflet-bar button{width:44px;height:44px;line-height:44px;
+  margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:#eee;display:flex;align-items:center;justify-content:center}
+.leaflet-bar a:hover,.leaflet-bar button:hover{background:#2a2a2a}
+.leaflet-control-locate{--locate-control-icon-color:#eee;--locate-control-active-color:#4da3ff}
+.leaflet-control-locate a .leaflet-control-locate-location-arrow,.leaflet-control-locate a .leaflet-control-locate-spinner{width:20px;height:20px;margin:0}
+.easy-button-button .material-symbols-outlined{font-size:26px}
+.leaflet-control-geocoder{--leaflet-control-geocoder-background:transparent;--leaflet-control-geocoder-color:#eee;
+  --leaflet-control-geocoder-muted-color:#999;--leaflet-control-geocoder-error-color:#ccc;
+  --leaflet-control-geocoder-border-color:#333;--leaflet-control-geocoder-hover-background:#2a2a2a;color-scheme:dark}
+.leaflet-control-geocoder-icon:before{mask-size:30px;-webkit-mask-size:30px}
+.leaflet-control-geocoder-form input{inline-size:min(15.5rem,calc(100vw - 90px));height:44px;outline:0;unicode-bidi:plaintext}
+.leaflet-control-geocoder-alternatives{inline-size:min(17rem,calc(100vw - 30px))}
+.leaflet-control-geocoder-alternatives li{padding-block:10px;unicode-bidi:plaintext}
+</style>
+</head><body>
+<div id="map"></div>
+<div id="legend"></div>
+<svg width="0" height="0" style="position:absolute"><filter id="recolor" color-interpolation-filters="sRGB"></filter></svg>
+<div id="bar">
+  <button id="play" aria-label="Play or pause">&#10074;&#10074;</button>
+  <div id="time">--:--<small>loading</small></div>
+  <input id="seek" type="range" min="0" max="0" value="0" aria-label="Frame">
+</div>
+<script>
+const BASE = 'https://ims.gov.il/sites/default/files/ims_data/map_images/IMSRadar4GIS/IMSRadar4GIS_';
+const BOUNDS = [[29.4468656950938161, 31.7662931774178858], [34.5318966003582659, 37.864813247553009]]; // [[S,W],[N,E]]
+const STEP_MS = 5 * 60 * 1000, HISTORY_MS = 2 * 60 * 60 * 1000;
+const FRAME_MS = 500, LAST_FRAME_HOLD_MS = 1500, REFRESH_MS = 5 * 60 * 1000;
+
+const START = [[[29.5, 34.25], [33.3, 35.9]], {paddingBottomRight: [0, 60]}];  // Lebanon border to Eilat
+const map = L.map('map', {zoomControl: false, attributionControl: true, zoomSnap: 0.1}).fitBounds(...START);
+
+// Top-left buttons, top to bottom: search, my location, home.
+L.Control.geocoder({
+  position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא',
+  geocoder: L.Control.Geocoder.nominatim({geocodingQueryParams: {'accept-language': 'he'}})
+}).addTo(map);
+L.control.locate({position: 'topleft', setView: 'once', showPopup: false, initialZoomLevel: 11,
+  strings: {title: 'המיקום שלי'}}).addTo(map);
+L.easyButton('<span class="material-symbols-outlined">home</span>', () => map.fitBounds(...START), 'חזרה לתצוגת הפתיחה').addTo(map);
+L.maplibreGL({
+  style: 'https://tiles.openfreemap.org/styles/bright',
+  attribution: '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; OpenMapTiles &copy; OpenStreetMap | Radar: IMS'
+}).addTo(map).getMaplibreMap().on('style.load', e => {
+  // Hebrew place names where OSM has them, else the local name.
+  const m = e.target;
+  for (const layer of m.getStyle().layers) {
+    const tf = layer.layout && layer.layout['text-field'];
+    if (tf && JSON.stringify(tf).includes('name')) m.setLayoutProperty(layer.id, 'text-field', ['coalesce', ['get', 'name:he'], ['get', 'name']]);
+  }
+});
+maplibregl.setRTLTextPlugin('https://unpkg.com/@mapbox/mapbox-gl-rtl-text@0.3.0/dist/mapbox-gl-rtl-text.js', true);
+
+// Rain scale shown on the map, mm/h, lowest first.
+const SCALE = [[0.1, '#00ebff'], [0.8, '#0097ff'], [1.2, '#0000ff'], [2, '#00ff00'], [4, '#08cf00'], [6, '#008b00'],
+  [9, '#ffff00'], [13, '#ffc500'], [18, '#ff8c00'], [24, '#ff0000'], [30, '#c80000'], [40, '#a00a10'],
+  [50, '#e80ae8'], [100, '#9b55c5'], [200, '#ffffff']];
+const color = mm => SCALE.find(s => s[0] === mm)[1];
+
+// The IMS ramp (its colorbar: 0.1 #0165ef, 0.2 #00c3c9, 0.7 #00a09b, 1.2 #008c4d, 2 #00b02c, 4 #01d31c, 6 #12f218,
+// 9 #7cff21, 13 #fefd19, 18 #ffcf00, 24 #ffa800, 30 #ff7d01, 40 #fb3f00, 50 #e10a12, 100 #d00078, 200 #ff00fe)
+// changes one channel at a time along four stretches, so each stretch is read from one channel:
+//   up to 6 mm/h red is ~0 and blue falls; 6-13 red rises; 13-50 green falls; 50-200 blue rises again.
+// A stretch's pixels are found with a mask on the alpha row of a color matrix, and its channel picks the
+// scale color through a 256-entry lookup table (one entry per byte value). Later stretches paint over earlier ones.
+// Blue cut points under 6 mm/h were matched to weather2day's class shares on 22 paired frames (2026-12-07):
+// the IMS colorbar's own 0.8 and 1.2 points gave about twice as many 1.2 pixels as weather2day shows.
+const STRETCHES = [
+  // [channel row giving the byte index, alpha row (mask), [[byte test, mm/h], ...] checked in order]
+  {index: [0, 0, 1, 0, 0], alpha: [0, 0, 0, 1, 0],                          // red ~0: index = blue
+   pick: b => b > 88 ? 0.1 : b > 54 ? 0.8 : b > 45 ? 1.2 : b > 22 ? 2 : 4},
+  {index: [1, 0, 0, 0, 0], alpha: [255, 0, 0, 0, -17],                       // red >= 18: index = red
+   pick: r => r < 124 ? 6 : 9},
+  {index: [0, 1, 0, 0, 0], alpha: [255, -255, 0, 0, 0],                      // red above green: index = green
+   pick: g => g > 207 ? 13 : g > 168 ? 18 : g > 125 ? 24 : g > 63 ? 30 : 40},
+  {index: [0, 0, 1, 0, 0], alpha: [40, -80, 40, 0, -34.4],                   // red + blue - 2 green >= 0.86: index = blue
+   pick: b => b < 120 ? 50 : b < 250 ? 100 : 200},
+];
+function buildRecolorFilter() {
+  const NS = 'http://www.w3.org/2000/svg', f = document.getElementById('recolor'), out = [];
+  const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || f).appendChild(e); return e; };
+  STRETCHES.forEach((s, i) => {
+    const row = s.index.join(' ');
+    el('feColorMatrix', {in: 'SourceGraphic', type: 'matrix', values: [row, row, row, s.alpha.join(' ')].join(' '), result: 'm' + i});
+    const ct = el('feComponentTransfer', {in: 'm' + i, result: 'c' + i});
+    const rgb = [...Array(256).keys()].map(v => color(s.pick(v)));
+    ['R', 'G', 'B'].forEach((ch, k) => el('feFunc' + ch, {type: 'discrete',
+      tableValues: rgb.map(h => (parseInt(h.substr(1 + 2 * k, 2), 16) / 255).toFixed(3)).join(' ')}, ct));
+    out.push('c' + i);
+  });
+  const merge = el('feMerge', {});
+  for (const r of out) el('feMergeNode', {in: r}, merge);
+}
+buildRecolorFilter();
+document.getElementById('legend').innerHTML = SCALE.slice().reverse()
+  .map(([mm, c]) => `<div><span>${mm}</span><i style="background:${c}"></i></div>`).join('') + '<div class="unit">mm/h</div>';
+
+// Israel local time parts for a UTC instant.
+const fmt = new Intl.DateTimeFormat('en-GB', {timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit',
+  day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+function ilParts(t) { const p = {}; for (const x of fmt.formatToParts(new Date(t))) p[x.type] = x.value; return p; }
+
+let frames = [];   // sorted by t: {t, key, overlay}
+let current = -1, playing = true, timer = null;
+const els = {play: document.getElementById('play'), time: document.getElementById('time'), seek: document.getElementById('seek')};
+
+function loadFrame(t) {
+  const p = ilParts(t), key = p.year + p.month + p.day + p.hour + p.minute;
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload = () => resolve({t, key, label: p.hour + ':' + p.minute, date: p.day + '/' + p.month, url: img.src});
+    img.onerror = () => resolve(null);
+    img.src = BASE + key + '_0.png';
+  });
+}
+
+async function refresh() {
+  const now = Date.now(), last = Math.floor(now / STEP_MS) * STEP_MS;
+  const have = new Set(frames.map(f => f.t)), wanted = [];
+  for (let t = last; t >= now - HISTORY_MS; t -= STEP_MS) if (!have.has(t)) wanted.push(t);
+  const loaded = (await Promise.all(wanted.map(loadFrame))).filter(Boolean);
+  const wasAtEnd = current === frames.length - 1;
+  for (const f of loaded) {
+    f.overlay = L.imageOverlay(f.url, BOUNDS, {opacity: 0, interactive: false, className: 'radar-frame'}).addTo(map);
+    frames.push(f);
+  }
+  // Drop frames older than the history window.
+  frames.sort((a, b) => a.t - b.t);
+  const cutoff = now - HISTORY_MS - STEP_MS;
+  while (frames.length && frames[0].t < cutoff) { map.removeLayer(frames.shift().overlay); current--; }
+  els.seek.max = Math.max(0, frames.length - 1);
+  if (!frames.length) { els.time.innerHTML = '--:--<small>no radar frames</small>'; return; }
+  show(current < 0 || (wasAtEnd && !playing) ? frames.length - 1 : Math.min(current, frames.length - 1));
+}
+
+function show(i) {
+  if (frames[current]) frames[current].overlay.setOpacity(0);
+  current = i;
+  const f = frames[i];
+  f.overlay.setOpacity(0.8);
+  els.seek.value = i;
+  els.time.innerHTML = f.label + '<small>' + f.date + (i === frames.length - 1 ? ' latest' : '') + '</small>';
+}
+
+function tick() {
+  if (playing && frames.length) show((current + 1) % frames.length);
+  timer = setTimeout(tick, current === frames.length - 1 ? LAST_FRAME_HOLD_MS : FRAME_MS);
+}
+
+function setPlaying(p) {
+  playing = p;
+  els.play.innerHTML = p ? '&#10074;&#10074;' : '&#9654;';
+}
+els.play.onclick = () => setPlaying(!playing);
+els.seek.oninput = () => { setPlaying(false); show(+els.seek.value); };
+
+refresh().then(() => { timer = setTimeout(tick, FRAME_MS); });
+setInterval(refresh, REFRESH_MS);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+if (navigator.serviceWorker) navigator.serviceWorker.register('sw.js');
+</script>
+</body></html>
