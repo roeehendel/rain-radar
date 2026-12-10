@@ -86,7 +86,7 @@ html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sa
 const BASE = 'https://ims.gov.il/sites/default/files/ims_data/map_images/IMSRadar4GIS/IMSRadar4GIS_';
 const BOUNDS = [[29.4468656950938161, 31.7662931774178858], [34.5318966003582659, 37.864813247553009]]; // [[S,W],[N,E]]
 const STEP_MS = 5 * 60 * 1000, HISTORY_MS = 2 * 60 * 60 * 1000;
-const FRAME_MS = 500, LAST_FRAME_HOLD_MS = 1500, REFRESH_MS = 5 * 60 * 1000;
+const FRAME_MS = 500, LAST_FRAME_HOLD_MS = 1500, REFRESH_MS = 30 * 1000;  // IMS posts each scan 7 to 14 min late at no fixed time (measured 2026-12-10), so check every 30 s to show it within 30 s of posting
 
 const START = [[[29.5, 34.25], [33.3, 35.9]], {paddingBottomRight: [0, 60]}];  // Lebanon border to Eilat
 const map = L.map('map', {zoomControl: false, attributionControl: true, zoomSnap: 0.1}).fitBounds(...START);
