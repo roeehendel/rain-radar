@@ -6,6 +6,6 @@ The top comment in index.html explains the data source and each decision.
 
 ## Hosting
 
-A static site, no build step, served at https://rain.roeehendel.com/ (tailnet only, like Roee's other apps) by the `rain_radar` add-on in roeehendel/ha-apps, which pulls this repo's main branch every 5 minutes. Roee asked (2026-12-10): "Why is it githubio and not my domain?"
+A static site, no build step, served at https://rain.roeehendel.com/ (tailnet only, like Roee's other apps) by the `rain_radar` add-on in roeehendel/ha-config, which pulls this repo's main branch every 5 minutes. Roee asked (2026-12-10): "Why is it githubio and not my domain?"
 
 To install on the phone: open the URL in Chrome, three-dot menu, Install app. The icon opens the map full screen with no address bar.
