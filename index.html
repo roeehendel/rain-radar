@@ -77,18 +77,22 @@ html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sa
 .leaflet-control-geocoder-icon:before{mask-size:30px;-webkit-mask-size:30px}
 /* Open, the search box is one row, the icon then the text, with the results or the error under it. */
 .leaflet-control-geocoder-expanded{display:grid;grid-template-columns:44px auto}
+.leaflet-top.leaflet-left .leaflet-control-geocoder-expanded{background:rgba(18,18,18,.97)}
 .leaflet-control-geocoder-expanded>:not(.leaflet-control-geocoder-icon,.leaflet-control-geocoder-form){grid-column:1/-1}
 .leaflet-control-geocoder-form input{box-sizing:border-box;display:block;inline-size:min(17rem,calc(100vw - 64px));height:44px;padding:0 12px 0 4px;outline:0;unicode-bidi:plaintext}
 .leaflet-control-geocoder-form input::-webkit-search-cancel-button{margin-inline:10px 0}
 .leaflet-control-geocoder-alternatives,.leaflet-control-geocoder-error{font-size:14px}
 .leaflet-control-geocoder-alternatives{inline-size:auto;min-inline-size:0;contain:inline-size}
-.leaflet-popup-content div{unicode-bidi:plaintext;text-align:start}
-div[dir]{font-size:15px;font-weight:600;overflow:hidden;text-overflow:ellipsis}
-div[dir]+div[dir]{font-weight:400;font-size:12px;opacity:.7;overflow:hidden;text-overflow:ellipsis}
+.leaflet-popup-content div{text-align:start}
+/* A result's name and the area under it, in the list and in the pin's popup. Only tags: the plugin's setHTML() drops classes. */
+:is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis}
+:is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) b{font-size:15px;font-weight:600;line-height:1.35}
+:is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) small{font-size:12px;line-height:1.4;color:#aaa}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:rgba(18,18,18,.92);color:#eee}
 .leaflet-control-geocoder-form input:placeholder-shown{direction:rtl}
 @media (max-width:600px){#legend{bottom:calc(88px + env(safe-area-inset-bottom))}}  /* clear of the attribution line */
 .leaflet-control-geocoder-error{unicode-bidi:plaintext;text-align:start;margin:0;padding:10px 12px;border-top:1px solid #333}
-.leaflet-control-geocoder-alternatives li{padding-block:10px;unicode-bidi:plaintext}
+.leaflet-control-geocoder-alternatives li{padding:10px 12px;unicode-bidi:plaintext}
 </style>
 </head><body>
 <div id="map"></div>
@@ -120,15 +124,18 @@ optional('search button', () => {
   const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
   const lines = r => {
     const parts = r.display_name.split(', '), name = r.name || parts[0];
-    return [name, parts.filter(x => x !== name).join(', ')];
+    return [name, parts.filter(x => x !== name && x !== r.address?.postcode).join(', ')];
   };
   const geocoder = L.Control.Geocoder.nominatim({geocodingQueryParams: {'accept-language': 'he'},
-    htmlTemplate: r => lines(r).map((t, i) => t && `<div dir="auto">${esc(t)}</div>`).join('')});
-  // OpenStreetMap has a town several times (the place, its municipal border): rows that read the same and
-  // whose areas overlap are one place, and the first is kept.
+    htmlTemplate: r => {
+      const [name, area] = lines(r);
+      return `<b dir="auto">${esc(name)}</b><small dir="auto">${esc(area)}</small>`;
+    }});
+  // OpenStreetMap has a town several times (the place, its municipal border) and a street once per
+  // stretch: of rows that read the same, only the first is kept.
   const search = geocoder.geocode.bind(geocoder);
   geocoder.geocode = async (...args) => (await search(...args)).filter((r, i, all) =>
-    !all.slice(0, i).some(o => o.html === r.html && o.bbox.intersects(r.bbox)));
+    all.findIndex(o => o.html === r.html) === i);
   geocoder.suggest = undefined;  // it has no suggestions, and asking cancels the search (top comment)
   L.Control.geocoder({position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא', geocoder}).addTo(map);
 });
