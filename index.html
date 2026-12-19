@@ -78,19 +78,22 @@ html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sa
 /* Open, the search box is one row, the icon then the text, with the results or the error under it. */
 .leaflet-control-geocoder-expanded{display:grid;grid-template-columns:44px auto}
 .leaflet-top.leaflet-left .leaflet-control-geocoder-expanded{background:rgba(18,18,18,.97)}
+.leaflet-bar.leaflet-control-geocoder-expanded .leaflet-control-geocoder-icon{background:transparent}  /* the bar's own, also when hovered or tapped */
 .leaflet-control-geocoder-expanded>:not(.leaflet-control-geocoder-icon,.leaflet-control-geocoder-form){grid-column:1/-1}
 .leaflet-control-geocoder-form input{box-sizing:border-box;display:block;inline-size:min(17rem,calc(100vw - 64px));height:44px;padding:0 12px 0 4px;outline:0;unicode-bidi:plaintext}
 .leaflet-control-geocoder-form input::-webkit-search-cancel-button{margin-inline:10px 0}
 .leaflet-control-geocoder-alternatives,.leaflet-control-geocoder-error{font-size:14px}
 .leaflet-control-geocoder-alternatives{inline-size:auto;min-inline-size:0;contain:inline-size}
-.leaflet-popup-content div{text-align:start}
 /* A result's name and the area under it, in the list and in the pin's popup. Only tags: the plugin's setHTML() drops classes. */
 :is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis}
 :is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) b{font-size:15px;font-weight:600;line-height:1.35}
 :is(.leaflet-control-geocoder-alternatives,.leaflet-popup-content) small{font-size:12px;line-height:1.4;color:#aaa}
 .leaflet-popup-content-wrapper,.leaflet-popup-tip{background:rgba(18,18,18,.92);color:#eee}
+.leaflet-popup-content{text-align:start;margin:13px 44px 13px 16px}  /* right: the close button */
+.leaflet-container a.leaflet-popup-close-button{width:44px;height:44px;font:700 22px/44px system-ui,sans-serif;color:#eee}
 .leaflet-control-geocoder-form input:placeholder-shown{direction:rtl}
-@media (max-width:600px){#legend{bottom:calc(88px + env(safe-area-inset-bottom))}}  /* clear of the attribution line */
+@media (max-width:600px){#legend{bottom:calc(88px + env(safe-area-inset-bottom))}  /* clear of the attribution line, */
+  .leaflet-control-attribution{font-size:11px;white-space:nowrap}}  /* which stays one line at 360px */
 .leaflet-control-geocoder-error{unicode-bidi:plaintext;text-align:start;margin:0;padding:10px 12px;border-top:1px solid #333}
 .leaflet-control-geocoder-alternatives li{padding:10px 12px;unicode-bidi:plaintext}
 </style>
@@ -120,11 +123,13 @@ function optional(name, add) {
 
 // Top-left buttons, top to bottom: search, my location, home.
 optional('search button', () => {
-  // A result: its name, then what it is in, smaller. The same in the list and in the pin's popup.
+  // A result: its name, then what it is in, smaller. Without the postcode and, in Israel, the country
+  // and the district (the sub-district already says it), so the line fits. The same in the list and in the pin's popup.
   const esc = t => String(t).replace(/[&<>"]/g, c => '&#' + c.charCodeAt(0) + ';');
   const lines = r => {
-    const parts = r.display_name.split(', '), name = r.name || parts[0];
-    return [name, parts.filter(x => x !== name && x !== r.address?.postcode).join(', ')];
+    const a = r.address || {}, name = r.name || r.display_name.split(', ')[0];
+    const skip = [name, a.postcode, ...a.country_code === 'il' ? [a.country, a.state_district && a.state] : []];
+    return [name, r.display_name.split(', ').filter(x => !skip.includes(x)).join(', ')];
   };
   const geocoder = L.Control.Geocoder.nominatim({geocodingQueryParams: {'accept-language': 'he'},
     htmlTemplate: r => {
@@ -137,7 +142,18 @@ optional('search button', () => {
   geocoder.geocode = async (...args) => (await search(...args)).filter((r, i, all) =>
     all.findIndex(o => o.html === r.html) === i);
   geocoder.suggest = undefined;  // it has no suggestions, and asking cancels the search (top comment)
-  L.Control.geocoder({position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא', geocoder}).addTo(map);
+  // The pin's popup opens clear of the button column at any height (results push the buttons down), and is
+  // narrow enough for that on a phone. It opens once the map has arrived: the plugin opens it while the map still
+  // zooms, when Leaflet's pan to make room fails. A new search closes the last one, which the results could cover.
+  const popup = {autoPanPaddingTopLeft: [64, 64], autoPanPaddingBottomRight: [10, 70], maxWidth: 220};
+  let pin;
+  L.Control.geocoder({position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא', geocoder, defaultMarkGeocode: false})
+    .on('startgeocode', () => map.closePopup())
+    .on('markgeocode', ({geocode: g}) => {
+      if (pin) pin.remove();
+      pin = L.marker(g.center).bindPopup(g.html, popup).addTo(map);
+      map.once('moveend', () => pin.openPopup()).fitBounds(g.bbox);
+    }).addTo(map);
 });
 optional('my location button', () => L.control.locate({position: 'topleft', setView: 'once', showPopup: false,
   initialZoomLevel: 11, strings: {title: 'המיקום שלי'}}).addTo(map));
