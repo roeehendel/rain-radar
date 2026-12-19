@@ -15,6 +15,9 @@
      like weather2day's, from maintained plugins: place search (leaflet-control-geocoder, Nominatim, Hebrew first),
      my location (leaflet.locatecontrol, no following) and home (Leaflet.EasyButton with the Material Symbols
      "home" icon) back to the start view. No +/- buttons, as weather2day has none; pinch zoom stays.
+     Search (2026-12-19): Nominatim has no suggestions, but the geocoder plugin asks it for them 250 ms after the
+     last key, and that failed request cancels an Enter search still running, so its results never showed. The
+     plugin listens for typing only when its geocoder has suggest(), so ours has none.
      Libraries (2026-12-17, Roee: "The rain radar page is down?"): a first load stayed blank at "loading" because
      one unpkg.com script had not run and the next line threw. All libraries now come from vendor/ on this
      origin (vendor/README.md), and each button and the base map is added on its own (optional()), so one
@@ -67,13 +70,19 @@ html,body{margin:0;height:100%;background:#000;color:#eee;font:15px system-ui,sa
 .leaflet-bar a:hover,.leaflet-bar button:hover{background:#2a2a2a}
 .leaflet-control-locate{--locate-control-icon-color:#eee;--locate-control-active-color:#4da3ff}
 .leaflet-control-locate a .leaflet-control-locate-location-arrow,.leaflet-control-locate a .leaflet-control-locate-spinner{width:20px;height:20px;margin:0}
-.easy-button-button .material-symbols-outlined{font-size:26px}
+.easy-button-button .material-symbols-outlined{font-size:26px;line-height:44px}
 .leaflet-control-geocoder{--leaflet-control-geocoder-background:transparent;--leaflet-control-geocoder-color:#eee;
   --leaflet-control-geocoder-muted-color:#999;--leaflet-control-geocoder-error-color:#ccc;
   --leaflet-control-geocoder-border-color:#333;--leaflet-control-geocoder-hover-background:#2a2a2a;color-scheme:dark}
 .leaflet-control-geocoder-icon:before{mask-size:30px;-webkit-mask-size:30px}
-.leaflet-control-geocoder-form input{inline-size:min(15.5rem,calc(100vw - 90px));height:44px;outline:0;unicode-bidi:plaintext}
-.leaflet-control-geocoder-alternatives{inline-size:min(17rem,calc(100vw - 30px))}
+/* Open, the search box is one row, the icon then the text, with the results or the error under it. */
+.leaflet-control-geocoder-expanded{display:grid;grid-template-columns:44px auto}
+.leaflet-control-geocoder-expanded>:not(.leaflet-control-geocoder-icon,.leaflet-control-geocoder-form){grid-column:1/-1}
+.leaflet-control-geocoder-form input{box-sizing:border-box;display:block;inline-size:min(17rem,calc(100vw - 64px));height:44px;padding:0 12px 0 4px;outline:0;unicode-bidi:plaintext}
+.leaflet-control-geocoder-form input::-webkit-search-cancel-button{margin-inline:10px 0}
+.leaflet-control-geocoder-alternatives,.leaflet-control-geocoder-error{font-size:14px}
+.leaflet-control-geocoder-alternatives{inline-size:auto;min-inline-size:0;contain:inline-size}
+.leaflet-control-geocoder-error{margin:0;padding:10px 12px;border-top:1px solid #333}
 .leaflet-control-geocoder-alternatives li{padding-block:10px;unicode-bidi:plaintext}
 </style>
 </head><body>
@@ -101,10 +110,11 @@ function optional(name, add) {
 }
 
 // Top-left buttons, top to bottom: search, my location, home.
-optional('search button', () => L.Control.geocoder({
-  position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא',
-  geocoder: L.Control.Geocoder.nominatim({geocodingQueryParams: {'accept-language': 'he'}})
-}).addTo(map));
+optional('search button', () => {
+  const geocoder = L.Control.Geocoder.nominatim({geocodingQueryParams: {'accept-language': 'he'}});
+  geocoder.suggest = undefined;  // it has no suggestions, and asking cancels the search (top comment)
+  L.Control.geocoder({position: 'topleft', placeholder: 'חיפוש מקום', errorMessage: 'לא נמצא', geocoder}).addTo(map);
+});
 optional('my location button', () => L.control.locate({position: 'topleft', setView: 'once', showPopup: false,
   initialZoomLevel: 11, strings: {title: 'המיקום שלי'}}).addTo(map));
 optional('home button', () => L.easyButton('<span class="material-symbols-outlined">home</span>',
